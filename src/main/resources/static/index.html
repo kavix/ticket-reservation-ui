@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TicketHub — Secure Ticket Reservation</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">TH</span>
+      <div>
+        <strong>TicketHub</strong>
+        <small>Spring Boot + JWT + MongoDB</small>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="themeToggle" class="btn btn-ghost" type="button" title="Toggle Dark Mode">Dark Mode</button>
+      <div id="userBadge" class="user-badge hidden">
+        <span id="userLabel"></span>
+        <button id="logoutBtn" class="btn btn-danger btn-sm" type="button">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="alertBox" class="alert hidden" role="alert"></div>
+
+    <!-- AUTH VIEW -->
+    <section id="authSection" class="auth-card card">
+      <div class="tabs auth-tabs">
+        <button id="showLoginTab" class="tab active" type="button">Login</button>
+        <button id="showRegisterTab" class="tab" type="button">Register</button>
+      </div>
+
+      <form id="loginForm" class="stack">
+        <h2>Sign In</h2>
+        <div class="demo-accounts">
+          <span class="muted">Quick Fill:</span>
+          <button type="button" class="chip" data-user="admin" data-pass="admin123">ADMIN</button>
+          <button type="button" class="chip" data-user="organizer" data-pass="organizer123">ORGANIZER</button>
+          <button type="button" class="chip" data-user="customer" data-pass="customer123">CUSTOMER</button>
+        </div>
+        <label>
+          Username
+          <input id="loginUsername" type="text" placeholder="e.g. EC/2022/053 or admin" required />
+        </label>
+        <label>
+          Password
+          <input id="loginPassword" type="password" placeholder="Password" required />
+        </label>
+        <button class="btn btn-primary" type="submit">Login</button>
+      </form>
+
+      <form id="registerForm" class="stack hidden">
+        <h2>Register Customer Account</h2>
+        <label>
+          Username (Student ID)
+          <input id="regUsername" type="text" placeholder="e.g. EC/2022/053" required />
+        </label>
+        <label>
+          Full Name
+          <input id="regFullName" type="text" placeholder="e.g. K. S. B. Galkotuwa" required />
+        </label>
+        <label>
+          Password (min 6 chars)
+          <input id="regPassword" type="password" minlength="6" required />
+        </label>
+        <button class="btn btn-primary" type="submit">Create Account</button>
+      </form>
+    </section>
+
+    <!-- APP VIEW -->
+    <section id="appSection" class="hidden">
+      <nav class="nav-tabs">
+        <button class="nav-btn active" data-view="eventsView" type="button">Events</button>
+        <button class="nav-btn" data-view="reservationsView" type="button">Reservations</button>
+        <button id="adminNavBtn" class="nav-btn hidden" data-view="adminView" type="button">Admin</button>
+        <button class="nav-btn" data-view="jwtView" type="button">JWT Inspector</button>
+      </nav>
+
+      <!-- EVENTS VIEW -->
+      <div id="eventsView" class="view">
+        <div class="toolbar">
+          <form id="searchForm" class="search-row">
+            <input id="searchInput" type="search" placeholder="Search events by name..." />
+            <button class="btn btn-secondary" type="submit">Search</button>
+          </form>
+          <button id="newEventBtn" class="btn btn-primary hidden" type="button">+ Create Event</button>
+        </div>
+
+        <form id="eventForm" class="card stack hidden">
+          <h3 id="eventFormTitle">Create Event</h3>
+          <input id="eventIdField" type="hidden" />
+          <div class="grid-2">
+            <label>Name <input id="eventName" type="text" required /></label>
+            <label>Venue <input id="eventVenue" type="text" required /></label>
+            <label>Date &amp; Time <input id="eventDate" type="datetime-local" required /></label>
+            <label>Total Seats <input id="eventSeats" type="number" min="1" required /></label>
+            <label>Ticket Price (LKR) <input id="eventPrice" type="number" min="0" step="0.01" required /></label>
+            <label>Description <input id="eventDesc" type="text" /></label>
+          </div>
+          <div class="row-end">
+            <button id="cancelEventBtn" class="btn btn-ghost" type="button">Cancel</button>
+            <button class="btn btn-primary" type="submit">Save Event</button>
+          </div>
+        </form>
+
+        <div id="eventsGrid" class="cards-grid"></div>
+      </div>
+
+      <!-- RESERVATIONS VIEW -->
+      <div id="reservationsView" class="view hidden">
+        <div class="toolbar">
+          <h2 id="reservationsTitle">Reservations</h2>
+          <button id="refreshReservationsBtn" class="btn btn-secondary" type="button">Refresh</button>
+        </div>
+        <div id="reservationsList" class="cards-grid"></div>
+      </div>
+
+      <!-- ADMIN VIEW -->
+      <div id="adminView" class="view hidden">
+        <h2>System Statistics</h2>
+        <div id="statsGrid" class="stats-grid"></div>
+
+        <div class="toolbar" style="margin-top: 1.5rem;">
+          <h2>User Management</h2>
+          <button id="newUserBtn" class="btn btn-primary" type="button">+ Add User</button>
+        </div>
+
+        <form id="userForm" class="card stack hidden">
+          <h3 id="userFormTitle">Create User</h3>
+          <input id="userIdField" type="hidden" />
+          <div class="grid-2">
+            <label>Username <input id="userUsername" type="text" required /></label>
+            <label>Full Name <input id="userFullName" type="text" required /></label>
+            <label>Role
+              <select id="userRole">
+                <option value="CUSTOMER">CUSTOMER</option>
+                <option value="ORGANIZER">ORGANIZER</option>
+                <option value="ADMIN">ADMIN</option>
+              </select>
+            </label>
+            <label>Password <input id="userPassword" type="password" placeholder="Min 6 chars (blank to keep on edit)" /></label>
+          </div>
+          <div class="row-end">
+            <button id="cancelUserBtn" class="btn btn-ghost" type="button">Cancel</button>
+            <button class="btn btn-primary" type="submit">Save User</button>
+          </div>
+        </form>
+
+        <div id="usersList" class="table-wrap card"></div>
+      </div>
+
+      <!-- JWT INSPECTOR VIEW -->
+      <div id="jwtView" class="view hidden">
+        <div class="card stack">
+          <h2>JWT Inspector &amp; Tamper Test</h2>
+          <p class="muted">Inspect the active HS384 token stored in the browser or modify it below to verify that the backend rejects tampered signatures with HTTP 401.</p>
+          <label>
+            Current / Tampered JWT
+            <textarea id="jwtInput" rows="4"></textarea>
+          </label>
+          <div class="row-end">
+            <button id="resetJwtBtn" class="btn btn-ghost" type="button">Reset to Active Token</button>
+            <button id="testJwtBtn" class="btn btn-primary" type="button">Test Token on /api/auth/me</button>
+          </div>
+          <div id="jwtTestResult" class="muted"></div>
+          <div class="grid-2">
+            <div>
+              <h4>Decoded Header</h4>
+              <pre id="jwtHeader" class="code-pre"></pre>
+            </div>
+            <div>
+              <h4>Decoded Payload</h4>
+              <pre id="jwtPayload" class="code-pre"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>
