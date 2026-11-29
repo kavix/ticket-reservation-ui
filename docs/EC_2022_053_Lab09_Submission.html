@@ -1,0 +1,1402 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Lab 09 - EC/2022/053</title>
+<style>
+  @page { size: A4; margin: 11mm 10mm; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #111827; font-size: 9pt; line-height: 1.35; margin: 0; }
+  .hdr { border: 1.5px solid #1e3a8a; border-radius: 5px; padding: 10px 14px; margin-bottom: 10px; background: #f8fafc; }
+  .hdr h1 { color: #1e3a8a; margin: 0 0 2px 0; font-size: 13pt; }
+  .hdr p { margin: 0 0 6px 0; color: #334155; font-size: 9pt; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+  td { padding: 3px 7px; border: 1px solid #cbd5e1; }
+  td.k { font-weight: 600; width: 22%; background: #eef2ff; }
+  a { color: #1d4ed8; text-decoration: none; }
+  h2 { color: #1e3a8a; border-bottom: 1.5px solid #1e3a8a; padding-bottom: 2px; margin: 12px 0 6px 0; font-size: 11pt; page-break-after: avoid; }
+  .shot { border: 1px solid #cbd5e1; border-radius: 4px; margin-bottom: 9px; break-inside: avoid; }
+  .shot-title { background: #1e293b; color: #f8fafc; font-weight: 600; font-size: 8pt; padding: 3px 8px; }
+  .shot img { width: 100%; height: auto; display: block; }
+  .code { border: 1px solid #cbd5e1; border-radius: 4px; margin-bottom: 7px; break-inside: avoid; }
+  .fname { background: #1e293b; color: #f8fafc; font-family: ui-monospace, Menlo, monospace; font-size: 7.5pt; padding: 2px 7px; }
+  pre { margin: 0; padding: 5px 7px; background: #f8fafc; font-family: ui-monospace, Menlo, monospace; font-size: 6.7pt; line-height: 1.25; white-space: pre-wrap; word-break: break-word; }
+  .pb { page-break-before: always; }
+</style></head><body>
+<div class="hdr">
+  <h1>University of Kelaniya — Dept. of Statistics &amp; Computer Science</h1>
+  <p><strong>COSC 32133 / BECS 32263 — Full-Stack Software Development</strong> | Lab Sheet 09: Full-Stack Ticket Reservation System</p>
+  <table>
+    <tr><td class="k">Name</td><td>K. S. B. Galkotuwa</td><td class="k">Student ID</td><td>EC/2022/053</td></tr>
+    <tr><td class="k">Date</td><td>November 29, 2026</td><td class="k">GitHub Repo</td><td><a href="https://github.com/kavix/ticket-reservation-ui">https://github.com/kavix/ticket-reservation-ui</a></td></tr>
+  </table>
+</div>
+<p><strong>Task 2 Security Note:</strong> <code>/assets/**</code> and <code>/index.html</code> are public so the browser can load the login UI before authentication; <code>/api/events</code> remains protected because it returns application data and requires a valid JWT.</p>
+<h2>1. Web UI Screenshots (http://localhost:8080)</h2>
+<div class="shot"><div class="shot-title">1. Login Page with Quick-Fill Demo Account Buttons</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/01_login.png" /></div><div class="shot"><div class="shot-title">2. Register Customer Account (EC/2022/053)</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/02_register.png" /></div><div class="shot"><div class="shot-title">3. Organizer Creates Event (K. S. B. Galkotuwa Concert, 20 Seats)</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/03_organizer_event.png" /></div><div class="shot"><div class="shot-title">4. Customer Updates Reservation Seats (2 -&gt; 4)</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/04_reservations_updated_4.png" /></div><div class="shot"><div class="shot-title">5. Event Card Seat Meter Updated (16 / 20 Remaining)</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/05_events_seat_meter.png" /></div><div class="shot"><div class="shot-title">6. JWT Inspector &amp; Tamper Test (Rejected HTTP 401)</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/06_jwt_tamper_401.png" /></div><div class="shot"><div class="shot-title">7. Admin Statistics &amp; Self-Delete Guard (409 Conflict)</div><img src="file:///Users/kavix/Desktop/ticket-reservation-ui/docs/screenshots/07_admin_stats_and_delete_guard.png" /></div>
+<div class="pb"></div>
+<h2>2. Key New &amp; Updated Source Code (<a href="https://github.com/kavix/ticket-reservation-ui">github.com/kavix/ticket-reservation-ui</a>)</h2>
+<div class="code"><div class="fname">src/main/resources/application.properties</div><pre><code>spring.application.name=ticket-reservation-ui
+# ---- Network: listen on ALL interfaces so phones on the same Wi-Fi (and ngrok) can reach it ----
+server.port=8080
+server.address=0.0.0.0
+# Understand X-Forwarded-* headers sent by ngrok (https URL)
+server.forward-headers-strategy=framework
+# ---- MongoDB (override with env var MONGODB_URI for Atlas / Docker) ----
+spring.data.mongodb.uri=${MONGODB_URI:mongodb://localhost:27017/ticket_reservation_db}
+spring.data.mongodb.auto-index-creation=true
+# ---- JWT (secret must be 48-63 characters so that HS384 is used) ----
+app.jwt.secret=${JWT_SECRET:TicketReservationLab09SecretKeyForHS384Sign!!!!!}
+app.jwt.expiration-ms=3600000</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/security/SecurityConfig.java</div><pre><code>package com.example.ticketreservation.security;
+
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.util.List;
+
+/**
+ * Public UI files and auth URLs, stateless sessions, CORS, filter order, BCrypt and @PreAuthorize.
+ */
+@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity
+public class SecurityConfig {
+
+    private final JwtAuthenticationFilter jwtFilter;
+    private final JsonAuthenticationEntryPoint entryPoint;
+    private final JsonAccessDeniedHandler accessDeniedHandler;
+
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtFilter,
+            JsonAuthenticationEntryPoint entryPoint,
+            JsonAccessDeniedHandler accessDeniedHandler
+    ) {
+        this.jwtFilter = jwtFilter;
+        this.entryPoint = entryPoint;
+        this.accessDeniedHandler = accessDeniedHandler;
+    }
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+                .cors(Customizer.withDefaults())
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -&gt; s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -&gt; auth
+                        .requestMatchers(&quot;/&quot;, &quot;/index.html&quot;, &quot;/favicon.ico&quot;, &quot;/assets/**&quot;).permitAll()
+                        .requestMatchers(&quot;/api/auth/register&quot;, &quot;/api/auth/login&quot;).permitAll()
+                        .anyRequest().authenticated())
+                .exceptionHandling(e -&gt; e
+                        .authenticationEntryPoint(entryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
+                .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOriginPatterns(List.of(&quot;*&quot;));
+        config.setAllowedMethods(List.of(&quot;GET&quot;, &quot;POST&quot;, &quot;PUT&quot;, &quot;DELETE&quot;, &quot;OPTIONS&quot;));
+        config.setAllowedHeaders(List.of(&quot;Authorization&quot;, &quot;Content-Type&quot;, &quot;ngrok-skip-browser-warning&quot;));
+        config.setMaxAge(3600L);
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration(&quot;/api/**&quot;, config);
+        return source;
+    }
+
+    @Bean
+    public FilterRegistrationBean&lt;JwtAuthenticationFilter&gt; jwtFilterRegistration(JwtAuthenticationFilter filter) {
+        FilterRegistrationBean&lt;JwtAuthenticationFilter&gt; registration = new FilterRegistrationBean&lt;&gt;(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(AuthenticationConfiguration config) throws Exception {
+        return config.getAuthenticationManager();
+    }
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/dto/UserUpdateRequest.java</div><pre><code>package com.example.ticketreservation.dto;
+
+import com.example.ticketreservation.model.Role;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+public record UserUpdateRequest(
+        @NotBlank(message = &quot;Full name is required&quot;)
+        String fullName,
+
+        @NotNull(message = &quot;Role is required&quot;)
+        Role role,
+
+        @Size(min = 6, message = &quot;Password must be at least 6 characters&quot;)
+        String password
+) {
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/dto/ReservationUpdateRequest.java</div><pre><code>package com.example.ticketreservation.dto;
+
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+
+public record ReservationUpdateRequest(
+        @Min(value = 1, message = &quot;Seats must be at least 1&quot;)
+        @Max(value = 10, message = &quot;Cannot reserve more than 10 seats at once&quot;)
+        int seats
+) {
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/repository/ReservationRepository.java</div><pre><code>package com.example.ticketreservation.repository;
+
+import com.example.ticketreservation.model.Reservation;
+import com.example.ticketreservation.model.ReservationStatus;
+import org.springframework.data.mongodb.repository.MongoRepository;
+
+import java.util.List;
+
+public interface ReservationRepository extends MongoRepository&lt;Reservation, String&gt; {
+
+    List&lt;Reservation&gt; findByCustomerId(String customerId);
+
+    List&lt;Reservation&gt; findByEventId(String eventId);
+
+    List&lt;Reservation&gt; findByEventIdIn(List&lt;String&gt; eventIds);
+
+    boolean existsByEventIdAndStatus(String eventId, ReservationStatus status);
+
+    boolean existsByCustomerUsernameAndStatus(String customerUsername, ReservationStatus status);
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/service/AuthService.java</div><pre><code>package com.example.ticketreservation.service;
+
+import com.example.ticketreservation.dto.AuthResponse;
+import com.example.ticketreservation.dto.LoginRequest;
+import com.example.ticketreservation.dto.RegisterRequest;
+import com.example.ticketreservation.dto.UserResponse;
+import com.example.ticketreservation.dto.UserUpdateRequest;
+import com.example.ticketreservation.exception.ApiException;
+import com.example.ticketreservation.model.AppUser;
+import com.example.ticketreservation.model.ReservationStatus;
+import com.example.ticketreservation.model.Role;
+import com.example.ticketreservation.repository.ReservationRepository;
+import com.example.ticketreservation.repository.UserRepository;
+import com.example.ticketreservation.security.JwtService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final ReservationRepository reservationRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final AuthenticationManager authenticationManager;
+    private final JwtService jwtService;
+
+    public UserResponse register(RegisterRequest request) {
+        Role targetRole = request.role() != null ? request.role() : Role.CUSTOMER;
+
+        if (targetRole != Role.CUSTOMER &amp;&amp; !isCurrentUserAdmin()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, &quot;Only ADMIN can create ADMIN or ORGANIZER accounts&quot;);
+        }
+
+        if (userRepository.existsByUsername(request.username())) {
+            throw new ApiException(HttpStatus.CONFLICT, &quot;Username already exists: &quot; + request.username());
+        }
+
+        AppUser user = AppUser.builder()
+                .username(request.username())
+                .password(passwordEncoder.encode(request.password()))
+                .fullName(request.fullName())
+                .role(targetRole)
+                .build();
+
+        return toUserResponse(userRepository.save(user));
+    }
+
+    public AuthResponse login(LoginRequest request) {
+        authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(request.username(), request.password())
+        );
+
+        AppUser user = userRepository.findByUsername(request.username())
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.UNAUTHORIZED, &quot;Invalid username or password&quot;));
+
+        String token = jwtService.generateToken(user.getUsername(), user.getRole().name());
+        return new AuthResponse(
+                token,
+                &quot;Bearer&quot;,
+                jwtService.getExpirationMs(),
+                user.getUsername(),
+                user.getFullName(),
+                user.getRole()
+        );
+    }
+
+    public UserResponse me(String username) {
+        AppUser user = userRepository.findByUsername(username)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;User not found&quot;));
+        return toUserResponse(user);
+    }
+
+    public List&lt;UserResponse&gt; listUsers() {
+        return userRepository.findAll().stream()
+                .map(this::toUserResponse)
+                .toList();
+    }
+
+    public UserResponse updateUser(String id, UserUpdateRequest request) {
+        AppUser user = userRepository.findById(id)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;User not found: &quot; + id));
+
+        user.setFullName(request.fullName());
+        user.setRole(request.role());
+        if (request.password() != null &amp;&amp; !request.password().isBlank()) {
+            user.setPassword(passwordEncoder.encode(request.password()));
+        }
+
+        return toUserResponse(userRepository.save(user));
+    }
+
+    public void deleteUser(String id, String currentAdminUsername) {
+        AppUser user = userRepository.findById(id)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;User not found: &quot; + id));
+
+        if (user.getUsername().equals(currentAdminUsername)) {
+            throw new ApiException(HttpStatus.CONFLICT, &quot;Cannot delete your own logged-in admin account&quot;);
+        }
+
+        if (reservationRepository.existsByCustomerUsernameAndStatus(user.getUsername(), ReservationStatus.CONFIRMED)) {
+            throw new ApiException(HttpStatus.CONFLICT, &quot;Cannot delete user with active confirmed reservations&quot;);
+        }
+
+        userRepository.delete(user);
+    }
+
+    private boolean isCurrentUserAdmin() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return auth.getAuthorities().stream()
+                .anyMatch(a -&gt; &quot;ROLE_ADMIN&quot;.equals(a.getAuthority()));
+    }
+
+    private UserResponse toUserResponse(AppUser user) {
+        return new UserResponse(user.getId(), user.getUsername(), user.getFullName(), user.getRole());
+    }
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/service/ReservationService.java</div><pre><code>package com.example.ticketreservation.service;
+
+import com.example.ticketreservation.dto.ReservationRequest;
+import com.example.ticketreservation.dto.ReservationResponse;
+import com.example.ticketreservation.dto.ReservationUpdateRequest;
+import com.example.ticketreservation.exception.ApiException;
+import com.example.ticketreservation.model.AppUser;
+import com.example.ticketreservation.model.Event;
+import com.example.ticketreservation.model.Reservation;
+import com.example.ticketreservation.model.ReservationStatus;
+import com.example.ticketreservation.repository.EventRepository;
+import com.example.ticketreservation.repository.ReservationRepository;
+import com.example.ticketreservation.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class ReservationService {
+
+    private final ReservationRepository reservationRepository;
+    private final EventRepository eventRepository;
+    private final UserRepository userRepository;
+    private final EventService eventService;
+
+    public ReservationResponse createReservation(ReservationRequest request, String customerUsername) {
+        AppUser customer = userRepository.findByUsername(customerUsername)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;Customer not found&quot;));
+
+        Event event = eventService.reserveSeats(request.eventId(), request.seats());
+
+        try {
+            Reservation reservation = Reservation.builder()
+                    .reservationCode(generateReservationCode())
+                    .eventId(event.getId())
+                    .eventName(event.getName())
+                    .customerId(customer.getId())
+                    .customerUsername(customer.getUsername())
+                    .seats(request.seats())
+                    .totalAmount(event.getTicketPrice().multiply(BigDecimal.valueOf(request.seats())))
+                    .status(ReservationStatus.CONFIRMED)
+                    .build();
+
+            return toResponse(reservationRepository.save(reservation));
+        } catch (RuntimeException ex) {
+            eventService.releaseSeats(request.eventId(), request.seats());
+            throw ex;
+        }
+    }
+
+    public List&lt;ReservationResponse&gt; getMyReservations(String customerUsername) {
+        AppUser customer = userRepository.findByUsername(customerUsername)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;Customer not found&quot;));
+
+        return reservationRepository.findByCustomerId(customer.getId()).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    public List&lt;ReservationResponse&gt; getReservations(String username, boolean isAdmin) {
+        if (isAdmin) {
+            return reservationRepository.findAll().stream()
+                    .map(this::toResponse)
+                    .toList();
+        }
+
+        AppUser organizer = userRepository.findByUsername(username)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;Organizer not found&quot;));
+
+        List&lt;String&gt; eventIds = eventRepository.findByOrganizerId(organizer.getId()).stream()
+                .map(Event::getId)
+                .toList();
+
+        if (eventIds.isEmpty()) {
+            return List.of();
+        }
+
+        return reservationRepository.findByEventIdIn(eventIds).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    public ReservationResponse update(String id, ReservationUpdateRequest request, String username, boolean isAdmin) {
+        Reservation reservation = reservationRepository.findById(id)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;Reservation not found: &quot; + id));
+
+        if (!isAdmin &amp;&amp; !reservation.getCustomerUsername().equals(username)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, &quot;You can only update your own reservations&quot;);
+        }
+
+        if (reservation.getStatus() != ReservationStatus.CONFIRMED) {
+            throw new ApiException(HttpStatus.CONFLICT, &quot;Cannot update a cancelled reservation&quot;);
+        }
+
+        int diff = request.seats() - reservation.getSeats();
+        if (diff &gt; 0) {
+            Event event = eventService.reserveSeats(reservation.getEventId(), diff);
+            reservation.setTotalAmount(event.getTicketPrice().multiply(BigDecimal.valueOf(request.seats())));
+        } else if (diff &lt; 0) {
+            eventService.releaseSeats(reservation.getEventId(), -diff);
+            Event event = eventRepository.findById(reservation.getEventId())
+                    .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;Event not found&quot;));
+            reservation.setTotalAmount(event.getTicketPrice().multiply(BigDecimal.valueOf(request.seats())));
+        }
+
+        reservation.setSeats(request.seats());
+        return toResponse(reservationRepository.save(reservation));
+    }
+
+    public ReservationResponse cancelReservation(String id, String username, boolean isAdmin) {
+        Reservation reservation = reservationRepository.findById(id)
+                .orElseThrow(() -&gt; new ApiException(HttpStatus.NOT_FOUND, &quot;Reservation not found: &quot; + id));
+
+        if (!isAdmin &amp;&amp; !reservation.getCustomerUsername().equals(username)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, &quot;You can only cancel your own reservations&quot;);
+        }
+
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            throw new ApiException(HttpStatus.CONFLICT, &quot;Reservation is already cancelled&quot;);
+        }
+
+        reservation.setStatus(ReservationStatus.CANCELLED);
+        Reservation saved = reservationRepository.save(reservation);
+        eventService.releaseSeats(reservation.getEventId(), reservation.getSeats());
+        return toResponse(saved);
+    }
+
+    private String generateReservationCode() {
+        return &quot;TKT-&quot; + UUID.randomUUID().toString().replace(&quot;-&quot;, &quot;&quot;).substring(0, 8).toUpperCase();
+    }
+
+    private ReservationResponse toResponse(Reservation reservation) {
+        return new ReservationResponse(
+                reservation.getId(),
+                reservation.getReservationCode(),
+                reservation.getEventId(),
+                reservation.getEventName(),
+                reservation.getCustomerId(),
+                reservation.getCustomerUsername(),
+                reservation.getSeats(),
+                reservation.getTotalAmount(),
+                reservation.getStatus(),
+                reservation.getCreatedAt()
+        );
+    }
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/controller/AdminController.java</div><pre><code>package com.example.ticketreservation.controller;
+
+import com.example.ticketreservation.dto.StatsResponse;
+import com.example.ticketreservation.dto.UserResponse;
+import com.example.ticketreservation.dto.UserUpdateRequest;
+import com.example.ticketreservation.service.AdminService;
+import com.example.ticketreservation.service.AuthService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping(&quot;/api/admin&quot;)
+@PreAuthorize(&quot;hasRole(&#x27;ADMIN&#x27;)&quot;)
+@RequiredArgsConstructor
+public class AdminController {
+
+    private final AuthService authService;
+    private final AdminService adminService;
+
+    @GetMapping(&quot;/users&quot;)
+    public ResponseEntity&lt;List&lt;UserResponse&gt;&gt; getAllUsers() {
+        return ResponseEntity.ok(authService.listUsers());
+    }
+
+    @PutMapping(&quot;/users/{id}&quot;)
+    public ResponseEntity&lt;UserResponse&gt; updateUser(
+            @PathVariable String id,
+            @Valid @RequestBody UserUpdateRequest request
+    ) {
+        return ResponseEntity.ok(authService.updateUser(id, request));
+    }
+
+    @DeleteMapping(&quot;/users/{id}&quot;)
+    public ResponseEntity&lt;Void&gt; deleteUser(
+            @PathVariable String id,
+            Authentication authentication
+    ) {
+        authService.deleteUser(id, authentication.getName());
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping(&quot;/stats&quot;)
+    public ResponseEntity&lt;StatsResponse&gt; getStats() {
+        return ResponseEntity.ok(adminService.getStats());
+    }
+}</code></pre></div><div class="code"><div class="fname">src/main/java/com/example/ticketreservation/controller/ReservationController.java</div><pre><code>package com.example.ticketreservation.controller;
+
+import com.example.ticketreservation.dto.ReservationRequest;
+import com.example.ticketreservation.dto.ReservationResponse;
+import com.example.ticketreservation.dto.ReservationUpdateRequest;
+import com.example.ticketreservation.service.ReservationService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping(&quot;/api/reservations&quot;)
+@RequiredArgsConstructor
+public class ReservationController {
+
+    private final ReservationService reservationService;
+
+    @PostMapping
+    @PreAuthorize(&quot;hasRole(&#x27;CUSTOMER&#x27;)&quot;)
+    public ResponseEntity&lt;ReservationResponse&gt; createReservation(
+            @Valid @RequestBody ReservationRequest request,
+            Authentication authentication
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(reservationService.createReservation(request, authentication.getName()));
+    }
+
+    @GetMapping(&quot;/my&quot;)
+    @PreAuthorize(&quot;hasRole(&#x27;CUSTOMER&#x27;)&quot;)
+    public ResponseEntity&lt;List&lt;ReservationResponse&gt;&gt; getMyReservations(Authentication authentication) {
+        return ResponseEntity.ok(reservationService.getMyReservations(authentication.getName()));
+    }
+
+    @GetMapping
+    @PreAuthorize(&quot;hasAnyRole(&#x27;ADMIN&#x27;, &#x27;ORGANIZER&#x27;)&quot;)
+    public ResponseEntity&lt;List&lt;ReservationResponse&gt;&gt; getReservations(Authentication authentication) {
+        boolean isAdmin = hasAdminRole(authentication);
+        return ResponseEntity.ok(reservationService.getReservations(authentication.getName(), isAdmin));
+    }
+
+    @PutMapping(&quot;/{id}&quot;)
+    @PreAuthorize(&quot;hasAnyRole(&#x27;CUSTOMER&#x27;, &#x27;ADMIN&#x27;)&quot;)
+    public ResponseEntity&lt;ReservationResponse&gt; updateReservation(
+            @PathVariable String id,
+            @Valid @RequestBody ReservationUpdateRequest request,
+            Authentication authentication
+    ) {
+        boolean isAdmin = hasAdminRole(authentication);
+        return ResponseEntity.ok(
+                reservationService.update(id, request, authentication.getName(), isAdmin)
+        );
+    }
+
+    @DeleteMapping(&quot;/{id}&quot;)
+    @PreAuthorize(&quot;hasAnyRole(&#x27;CUSTOMER&#x27;, &#x27;ADMIN&#x27;)&quot;)
+    public ResponseEntity&lt;ReservationResponse&gt; cancelReservation(
+            @PathVariable String id,
+            Authentication authentication
+    ) {
+        boolean isAdmin = hasAdminRole(authentication);
+        return ResponseEntity.ok(
+                reservationService.cancelReservation(id, authentication.getName(), isAdmin)
+        );
+    }
+
+    private boolean hasAdminRole(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+                .anyMatch(a -&gt; &quot;ROLE_ADMIN&quot;.equals(a.getAuthority()));
+    }
+}</code></pre></div><div class="code"><div class="fname">src/main/resources/static/index.html</div><pre><code>&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+  &lt;meta charset=&quot;UTF-8&quot; /&gt;
+  &lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1.0&quot; /&gt;
+  &lt;title&gt;TicketHub — Secure Ticket Reservation&lt;/title&gt;
+  &lt;link rel=&quot;stylesheet&quot; href=&quot;/assets/styles.css&quot; /&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;header class=&quot;topbar&quot;&gt;
+    &lt;div class=&quot;brand&quot;&gt;
+      &lt;span class=&quot;logo&quot;&gt;TH&lt;/span&gt;
+      &lt;div&gt;
+        &lt;strong&gt;TicketHub&lt;/strong&gt;
+        &lt;small&gt;Spring Boot + JWT + MongoDB&lt;/small&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+    &lt;div class=&quot;topbar-actions&quot;&gt;
+      &lt;button id=&quot;themeToggle&quot; class=&quot;btn btn-ghost&quot; type=&quot;button&quot; title=&quot;Toggle Dark Mode&quot;&gt;Dark Mode&lt;/button&gt;
+      &lt;div id=&quot;userBadge&quot; class=&quot;user-badge hidden&quot;&gt;
+        &lt;span id=&quot;userLabel&quot;&gt;&lt;/span&gt;
+        &lt;button id=&quot;logoutBtn&quot; class=&quot;btn btn-danger btn-sm&quot; type=&quot;button&quot;&gt;Logout&lt;/button&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  &lt;/header&gt;
+
+  &lt;main class=&quot;container&quot;&gt;
+    &lt;div id=&quot;alertBox&quot; class=&quot;alert hidden&quot; role=&quot;alert&quot;&gt;&lt;/div&gt;
+
+    &lt;!-- AUTH VIEW --&gt;
+    &lt;section id=&quot;authSection&quot; class=&quot;auth-card card&quot;&gt;
+      &lt;div class=&quot;tabs auth-tabs&quot;&gt;
+        &lt;button id=&quot;showLoginTab&quot; class=&quot;tab active&quot; type=&quot;button&quot;&gt;Login&lt;/button&gt;
+        &lt;button id=&quot;showRegisterTab&quot; class=&quot;tab&quot; type=&quot;button&quot;&gt;Register&lt;/button&gt;
+      &lt;/div&gt;
+
+      &lt;form id=&quot;loginForm&quot; class=&quot;stack&quot;&gt;
+        &lt;h2&gt;Sign In&lt;/h2&gt;
+        &lt;div class=&quot;demo-accounts&quot;&gt;
+          &lt;span class=&quot;muted&quot;&gt;Quick Fill:&lt;/span&gt;
+          &lt;button type=&quot;button&quot; class=&quot;chip&quot; data-user=&quot;admin&quot; data-pass=&quot;admin123&quot;&gt;ADMIN&lt;/button&gt;
+          &lt;button type=&quot;button&quot; class=&quot;chip&quot; data-user=&quot;organizer&quot; data-pass=&quot;organizer123&quot;&gt;ORGANIZER&lt;/button&gt;
+          &lt;button type=&quot;button&quot; class=&quot;chip&quot; data-user=&quot;customer&quot; data-pass=&quot;customer123&quot;&gt;CUSTOMER&lt;/button&gt;
+        &lt;/div&gt;
+        &lt;label&gt;
+          Username
+          &lt;input id=&quot;loginUsername&quot; type=&quot;text&quot; placeholder=&quot;e.g. EC/2022/053 or admin&quot; required /&gt;
+        &lt;/label&gt;
+        &lt;label&gt;
+          Password
+          &lt;input id=&quot;loginPassword&quot; type=&quot;password&quot; placeholder=&quot;Password&quot; required /&gt;
+        &lt;/label&gt;
+        &lt;button class=&quot;btn btn-primary&quot; type=&quot;submit&quot;&gt;Login&lt;/button&gt;
+      &lt;/form&gt;
+
+      &lt;form id=&quot;registerForm&quot; class=&quot;stack hidden&quot;&gt;
+        &lt;h2&gt;Register Customer Account&lt;/h2&gt;
+        &lt;label&gt;
+          Username (Student ID)
+          &lt;input id=&quot;regUsername&quot; type=&quot;text&quot; placeholder=&quot;e.g. EC/2022/053&quot; required /&gt;
+        &lt;/label&gt;
+        &lt;label&gt;
+          Full Name
+          &lt;input id=&quot;regFullName&quot; type=&quot;text&quot; placeholder=&quot;e.g. K. S. B. Galkotuwa&quot; required /&gt;
+        &lt;/label&gt;
+        &lt;label&gt;
+          Password (min 6 chars)
+          &lt;input id=&quot;regPassword&quot; type=&quot;password&quot; minlength=&quot;6&quot; required /&gt;
+        &lt;/label&gt;
+        &lt;button class=&quot;btn btn-primary&quot; type=&quot;submit&quot;&gt;Create Account&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/section&gt;
+
+    &lt;!-- APP VIEW --&gt;
+    &lt;section id=&quot;appSection&quot; class=&quot;hidden&quot;&gt;
+      &lt;nav class=&quot;nav-tabs&quot;&gt;
+        &lt;button class=&quot;nav-btn active&quot; data-view=&quot;eventsView&quot; type=&quot;button&quot;&gt;Events&lt;/button&gt;
+        &lt;button class=&quot;nav-btn&quot; data-view=&quot;reservationsView&quot; type=&quot;button&quot;&gt;Reservations&lt;/button&gt;
+        &lt;button id=&quot;adminNavBtn&quot; class=&quot;nav-btn hidden&quot; data-view=&quot;adminView&quot; type=&quot;button&quot;&gt;Admin&lt;/button&gt;
+        &lt;button class=&quot;nav-btn&quot; data-view=&quot;jwtView&quot; type=&quot;button&quot;&gt;JWT Inspector&lt;/button&gt;
+      &lt;/nav&gt;
+
+      &lt;!-- EVENTS VIEW --&gt;
+      &lt;div id=&quot;eventsView&quot; class=&quot;view&quot;&gt;
+        &lt;div class=&quot;toolbar&quot;&gt;
+          &lt;form id=&quot;searchForm&quot; class=&quot;search-row&quot;&gt;
+            &lt;input id=&quot;searchInput&quot; type=&quot;search&quot; placeholder=&quot;Search events by name...&quot; /&gt;
+            &lt;button class=&quot;btn btn-secondary&quot; type=&quot;submit&quot;&gt;Search&lt;/button&gt;
+          &lt;/form&gt;
+          &lt;button id=&quot;newEventBtn&quot; class=&quot;btn btn-primary hidden&quot; type=&quot;button&quot;&gt;+ Create Event&lt;/button&gt;
+        &lt;/div&gt;
+
+        &lt;form id=&quot;eventForm&quot; class=&quot;card stack hidden&quot;&gt;
+          &lt;h3 id=&quot;eventFormTitle&quot;&gt;Create Event&lt;/h3&gt;
+          &lt;input id=&quot;eventIdField&quot; type=&quot;hidden&quot; /&gt;
+          &lt;div class=&quot;grid-2&quot;&gt;
+            &lt;label&gt;Name &lt;input id=&quot;eventName&quot; type=&quot;text&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Venue &lt;input id=&quot;eventVenue&quot; type=&quot;text&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Date &amp;amp; Time &lt;input id=&quot;eventDate&quot; type=&quot;datetime-local&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Total Seats &lt;input id=&quot;eventSeats&quot; type=&quot;number&quot; min=&quot;1&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Ticket Price (LKR) &lt;input id=&quot;eventPrice&quot; type=&quot;number&quot; min=&quot;0&quot; step=&quot;0.01&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Description &lt;input id=&quot;eventDesc&quot; type=&quot;text&quot; /&gt;&lt;/label&gt;
+          &lt;/div&gt;
+          &lt;div class=&quot;row-end&quot;&gt;
+            &lt;button id=&quot;cancelEventBtn&quot; class=&quot;btn btn-ghost&quot; type=&quot;button&quot;&gt;Cancel&lt;/button&gt;
+            &lt;button class=&quot;btn btn-primary&quot; type=&quot;submit&quot;&gt;Save Event&lt;/button&gt;
+          &lt;/div&gt;
+        &lt;/form&gt;
+
+        &lt;div id=&quot;eventsGrid&quot; class=&quot;cards-grid&quot;&gt;&lt;/div&gt;
+      &lt;/div&gt;
+
+      &lt;!-- RESERVATIONS VIEW --&gt;
+      &lt;div id=&quot;reservationsView&quot; class=&quot;view hidden&quot;&gt;
+        &lt;div class=&quot;toolbar&quot;&gt;
+          &lt;h2 id=&quot;reservationsTitle&quot;&gt;Reservations&lt;/h2&gt;
+          &lt;button id=&quot;refreshReservationsBtn&quot; class=&quot;btn btn-secondary&quot; type=&quot;button&quot;&gt;Refresh&lt;/button&gt;
+        &lt;/div&gt;
+        &lt;div id=&quot;reservationsList&quot; class=&quot;cards-grid&quot;&gt;&lt;/div&gt;
+      &lt;/div&gt;
+
+      &lt;!-- ADMIN VIEW --&gt;
+      &lt;div id=&quot;adminView&quot; class=&quot;view hidden&quot;&gt;
+        &lt;h2&gt;System Statistics&lt;/h2&gt;
+        &lt;div id=&quot;statsGrid&quot; class=&quot;stats-grid&quot;&gt;&lt;/div&gt;
+
+        &lt;div class=&quot;toolbar&quot; style=&quot;margin-top: 1.5rem;&quot;&gt;
+          &lt;h2&gt;User Management&lt;/h2&gt;
+          &lt;button id=&quot;newUserBtn&quot; class=&quot;btn btn-primary&quot; type=&quot;button&quot;&gt;+ Add User&lt;/button&gt;
+        &lt;/div&gt;
+
+        &lt;form id=&quot;userForm&quot; class=&quot;card stack hidden&quot;&gt;
+          &lt;h3 id=&quot;userFormTitle&quot;&gt;Create User&lt;/h3&gt;
+          &lt;input id=&quot;userIdField&quot; type=&quot;hidden&quot; /&gt;
+          &lt;div class=&quot;grid-2&quot;&gt;
+            &lt;label&gt;Username &lt;input id=&quot;userUsername&quot; type=&quot;text&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Full Name &lt;input id=&quot;userFullName&quot; type=&quot;text&quot; required /&gt;&lt;/label&gt;
+            &lt;label&gt;Role
+              &lt;select id=&quot;userRole&quot;&gt;
+                &lt;option value=&quot;CUSTOMER&quot;&gt;CUSTOMER&lt;/option&gt;
+                &lt;option value=&quot;ORGANIZER&quot;&gt;ORGANIZER&lt;/option&gt;
+                &lt;option value=&quot;ADMIN&quot;&gt;ADMIN&lt;/option&gt;
+              &lt;/select&gt;
+            &lt;/label&gt;
+            &lt;label&gt;Password &lt;input id=&quot;userPassword&quot; type=&quot;password&quot; placeholder=&quot;Min 6 chars (blank to keep on edit)&quot; /&gt;&lt;/label&gt;
+          &lt;/div&gt;
+          &lt;div class=&quot;row-end&quot;&gt;
+            &lt;button id=&quot;cancelUserBtn&quot; class=&quot;btn btn-ghost&quot; type=&quot;button&quot;&gt;Cancel&lt;/button&gt;
+            &lt;button class=&quot;btn btn-primary&quot; type=&quot;submit&quot;&gt;Save User&lt;/button&gt;
+          &lt;/div&gt;
+        &lt;/form&gt;
+
+        &lt;div id=&quot;usersList&quot; class=&quot;table-wrap card&quot;&gt;&lt;/div&gt;
+      &lt;/div&gt;
+
+      &lt;!-- JWT INSPECTOR VIEW --&gt;
+      &lt;div id=&quot;jwtView&quot; class=&quot;view hidden&quot;&gt;
+        &lt;div class=&quot;card stack&quot;&gt;
+          &lt;h2&gt;JWT Inspector &amp;amp; Tamper Test&lt;/h2&gt;
+          &lt;p class=&quot;muted&quot;&gt;Inspect the active HS384 token stored in the browser or modify it below to verify that the backend rejects tampered signatures with HTTP 401.&lt;/p&gt;
+          &lt;label&gt;
+            Current / Tampered JWT
+            &lt;textarea id=&quot;jwtInput&quot; rows=&quot;4&quot;&gt;&lt;/textarea&gt;
+          &lt;/label&gt;
+          &lt;div class=&quot;row-end&quot;&gt;
+            &lt;button id=&quot;resetJwtBtn&quot; class=&quot;btn btn-ghost&quot; type=&quot;button&quot;&gt;Reset to Active Token&lt;/button&gt;
+            &lt;button id=&quot;testJwtBtn&quot; class=&quot;btn btn-primary&quot; type=&quot;button&quot;&gt;Test Token on /api/auth/me&lt;/button&gt;
+          &lt;/div&gt;
+          &lt;div id=&quot;jwtTestResult&quot; class=&quot;muted&quot;&gt;&lt;/div&gt;
+          &lt;div class=&quot;grid-2&quot;&gt;
+            &lt;div&gt;
+              &lt;h4&gt;Decoded Header&lt;/h4&gt;
+              &lt;pre id=&quot;jwtHeader&quot; class=&quot;code-pre&quot;&gt;&lt;/pre&gt;
+            &lt;/div&gt;
+            &lt;div&gt;
+              &lt;h4&gt;Decoded Payload&lt;/h4&gt;
+              &lt;pre id=&quot;jwtPayload&quot; class=&quot;code-pre&quot;&gt;&lt;/pre&gt;
+            &lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+    &lt;/section&gt;
+  &lt;/main&gt;
+
+  &lt;script src=&quot;/assets/app.js&quot;&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre></div><div class="code"><div class="fname">src/main/resources/static/assets/styles.css</div><pre><code>:root {
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #cbd5e1;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --danger: #dc2626;
+  --success: #16a34a;
+  --warning: #d97706;
+  --code-bg: #f8fafc;
+}
+
+[data-theme=&quot;dark&quot;] {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --border: #334155;
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --code-bg: #0b1120;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0.75rem 1rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.brand { display: flex; align-items: center; gap: 0.65rem; }
+.brand small { display: block; color: var(--muted); font-size: 0.75rem; }
+.logo {
+  width: 36px; height: 36px; border-radius: 8px;
+  background: var(--primary); color: #fff;
+  display: grid; place-items: center; font-weight: 700;
+}
+
+.topbar-actions, .user-badge { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.container { max-width: 1080px; margin: 1rem auto; padding: 0 0.85rem 2rem; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.auth-card { max-width: 440px; margin: 2rem auto; }
+.stack { display: flex; flex-direction: column; gap: 0.75rem; }
+.hidden { display: none !important; }
+.muted { color: var(--muted); font-size: 0.88rem; }
+
+label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; font-weight: 500; }
+input, select, textarea {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.95rem;
+  width: 100%;
+}
+
+.btn {
+  padding: 0.5rem 0.9rem;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.btn-sm { padding: 0.35rem 0.65rem; font-size: 0.8rem; }
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-secondary { background: #475569; color: #fff; }
+.btn-danger { background: var(--danger); color: #fff; }
+.btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+
+.tabs, .nav-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.tab, .nav-btn {
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.tab.active, .nav-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+.demo-accounts { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.chip {
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  border-radius: 999px; padding: 0.25rem 0.65rem; font-size: 0.78rem; cursor: pointer; font-weight: 600;
+}
+
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.search-row { display: flex; gap: 0.5rem; flex: 1; min-width: 240px; }
+.row-end { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
+
+.cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1rem; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+
+.stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem; }
+.stat-card .val { font-size: 1.4rem; font-weight: 700; color: var(--primary); }
+
+.meter { height: 8px; background: var(--border); border-radius: 999px; overflow: hidden; margin: 0.4rem 0; }
+.meter-fill { height: 100%; background: var(--success); transition: width 0.2s; }
+.meter-fill.low { background: var(--warning); }
+.meter-fill.empty { background: var(--danger); }
+
+.badge {
+  display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px;
+  font-size: 0.75rem; font-weight: 700;
+}
+.badge-confirmed { background: #dcfce7; color: #166534; }
+.badge-cancelled { background: #fee2e2; color: #991b1b; }
+
+.alert { padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-weight: 500; }
+.alert-ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+.alert-err { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+th, td { padding: 0.55rem; border-bottom: 1px solid var(--border); text-align: left; }
+
+.code-pre {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 0.65rem; font-size: 0.8rem; overflow-x: auto; white-space: pre-wrap;
+}</code></pre></div><div class="code"><div class="fname">src/main/resources/static/assets/app.js</div><pre><code>const state = {
+  token: localStorage.getItem(&#x27;th_token&#x27;) || &#x27;&#x27;,
+  user: JSON.parse(localStorage.getItem(&#x27;th_user&#x27;) || &#x27;null&#x27;),
+  events: [],
+};
+
+const $ = (id) =&gt; document.getElementById(id);
+
+function showAlert(msg, isError = false) {
+  const box = $(&#x27;alertBox&#x27;);
+  box.textContent = msg;
+  box.className = `alert ${isError ? &#x27;alert-err&#x27; : &#x27;alert-ok&#x27;}`;
+  clearTimeout(showAlert._t);
+  showAlert._t = setTimeout(() =&gt; box.classList.add(&#x27;hidden&#x27;), 5000);
+}
+
+/* ---------- API (same origin, so it works on localhost, LAN IP and ngrok) ---------- */
+async function api(path, { method = &#x27;GET&#x27;, body, token = state.token } = {}) {
+  const headers = { &#x27;Content-Type&#x27;: &#x27;application/json&#x27;, &#x27;ngrok-skip-browser-warning&#x27;: &#x27;true&#x27; };
+  if (token) headers.Authorization = &#x27;Bearer &#x27; + token;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { /* not JSON */ }
+  if (!res.ok) {
+    if (res.status === 401 &amp;&amp; token === state.token &amp;&amp; state.token &amp;&amp; !path.startsWith(&#x27;/api/auth/&#x27;)) {
+      logout(&#x27;Session expired or token rejected - please log in again.&#x27;);
+    }
+    const err = new Error((data &amp;&amp; data.message) || (&#x27;HTTP &#x27; + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function setSession(auth) {
+  state.token = auth.token;
+  state.user = { username: auth.username, fullName: auth.fullName, role: auth.role };
+  localStorage.setItem(&#x27;th_token&#x27;, state.token);
+  localStorage.setItem(&#x27;th_user&#x27;, JSON.stringify(state.user));
+  renderShell();
+}
+
+function logout(msg) {
+  state.token = &#x27;&#x27;;
+  state.user = null;
+  localStorage.removeItem(&#x27;th_token&#x27;);
+  localStorage.removeItem(&#x27;th_user&#x27;);
+  renderShell();
+  if (msg) showAlert(msg, true);
+}
+
+function renderShell() {
+  const loggedIn = Boolean(state.token &amp;&amp; state.user);
+  $(&#x27;authSection&#x27;).classList.toggle(&#x27;hidden&#x27;, loggedIn);
+  $(&#x27;appSection&#x27;).classList.toggle(&#x27;hidden&#x27;, !loggedIn);
+  $(&#x27;userBadge&#x27;).classList.toggle(&#x27;hidden&#x27;, !loggedIn);
+
+  if (!loggedIn) return;
+
+  $(&#x27;userLabel&#x27;).textContent = `${state.user.fullName} (${state.user.role})`;
+  const isStaff = state.user.role === &#x27;ADMIN&#x27; || state.user.role === &#x27;ORGANIZER&#x27;;
+  const isAdmin = state.user.role === &#x27;ADMIN&#x27;;
+  $(&#x27;newEventBtn&#x27;).classList.toggle(&#x27;hidden&#x27;, !isStaff);
+  $(&#x27;adminNavBtn&#x27;).classList.toggle(&#x27;hidden&#x27;, !isAdmin);
+
+  loadEvents();
+  loadReservations();
+  if (isAdmin) loadAdmin();
+  renderJwtInspector();
+}
+
+/* ---------- Events ---------- */
+async function loadEvents(keyword = &#x27;&#x27;) {
+  try {
+    const q = keyword ? `?keyword=${encodeURIComponent(keyword)}` : &#x27;&#x27;;
+    state.events = await api(&#x27;/api/events&#x27; + q);
+    renderEvents();
+  } catch (e) {
+    showAlert(e.message, true);
+  }
+}
+
+function renderEvents() {
+  const grid = $(&#x27;eventsGrid&#x27;);
+  if (!state.events.length) {
+    grid.innerHTML = &#x27;&lt;div class=&quot;card muted&quot;&gt;No events found.&lt;/div&gt;&#x27;;
+    return;
+  }
+  const role = state.user.role;
+  grid.innerHTML = state.events.map((ev) =&gt; {
+    const pct = Math.round((ev.availableSeats / ev.totalSeats) * 100);
+    const meterCls = ev.availableSeats === 0 ? &#x27;empty&#x27; : pct &lt; 25 ? &#x27;low&#x27; : &#x27;&#x27;;
+    const canEdit = role === &#x27;ADMIN&#x27; || (role === &#x27;ORGANIZER&#x27; &amp;&amp; ev.organizerUsername === state.user.username);
+    return `
+      &lt;div class=&quot;card stack&quot;&gt;
+        &lt;div&gt;
+          &lt;strong&gt;${escapeHtml(ev.name)}&lt;/strong&gt;
+          &lt;div class=&quot;muted&quot;&gt;${escapeHtml(ev.venue)} &amp;bull; ${new Date(ev.eventDate).toLocaleString()}&lt;/div&gt;
+          &lt;div class=&quot;muted&quot;&gt;${escapeHtml(ev.description || &#x27;&#x27;)}&lt;/div&gt;
+        &lt;/div&gt;
+        &lt;div&gt;
+          &lt;div class=&quot;muted&quot;&gt;Seats: &lt;strong&gt;${ev.availableSeats}&lt;/strong&gt; / ${ev.totalSeats} &amp;bull; LKR ${ev.ticketPrice}&lt;/div&gt;
+          &lt;div class=&quot;meter&quot;&gt;&lt;div class=&quot;meter-fill ${meterCls}&quot; style=&quot;width:${pct}%&quot;&gt;&lt;/div&gt;&lt;/div&gt;
+        &lt;/div&gt;
+        ${role === &#x27;CUSTOMER&#x27; ? `
+          &lt;form class=&quot;book-form row-end&quot; data-id=&quot;${ev.id}&quot;&gt;
+            &lt;input type=&quot;number&quot; name=&quot;seats&quot; min=&quot;1&quot; max=&quot;10&quot; value=&quot;1&quot; style=&quot;width:72px&quot; required /&gt;
+            &lt;button class=&quot;btn btn-primary btn-sm&quot; type=&quot;submit&quot;&gt;Book&lt;/button&gt;
+          &lt;/form&gt;` : &#x27;&#x27;}
+        &lt;div class=&quot;row-end&quot;&gt;
+          ${canEdit ? `&lt;button class=&quot;btn btn-secondary btn-sm edit-event-btn&quot; data-id=&quot;${ev.id}&quot; type=&quot;button&quot;&gt;Edit&lt;/button&gt;` : &#x27;&#x27;}
+          ${role === &#x27;ADMIN&#x27; ? `&lt;button class=&quot;btn btn-danger btn-sm del-event-btn&quot; data-id=&quot;${ev.id}&quot; type=&quot;button&quot;&gt;Delete&lt;/button&gt;` : &#x27;&#x27;}
+        &lt;/div&gt;
+      &lt;/div&gt;
+    `;
+  }).join(&#x27;&#x27;);
+}
+
+/* ---------- Reservations ---------- */
+async function loadReservations() {
+  try {
+    const path = state.user.role === &#x27;CUSTOMER&#x27; ? &#x27;/api/reservations/my&#x27; : &#x27;/api/reservations&#x27;;
+    const list = await api(path);
+    const box = $(&#x27;reservationsList&#x27;);
+    if (!list.length) {
+      box.innerHTML = &#x27;&lt;div class=&quot;card muted&quot;&gt;No reservations yet.&lt;/div&gt;&#x27;;
+      return;
+    }
+    box.innerHTML = list.map((r) =&gt; {
+      const confirmed = r.status === &#x27;CONFIRMED&#x27;;
+      const canModify = confirmed &amp;&amp; (state.user.role === &#x27;ADMIN&#x27; || r.customerUsername === state.user.username);
+      return `
+        &lt;div class=&quot;card stack&quot;&gt;
+          &lt;div&gt;
+            &lt;strong&gt;${escapeHtml(r.eventName)}&lt;/strong&gt;
+            &lt;span class=&quot;badge ${confirmed ? &#x27;badge-confirmed&#x27; : &#x27;badge-cancelled&#x27;}&quot;&gt;${r.status}&lt;/span&gt;
+            &lt;div class=&quot;muted&quot;&gt;Code: &lt;strong&gt;${r.reservationCode}&lt;/strong&gt; &amp;bull; User: ${escapeHtml(r.customerUsername)}&lt;/div&gt;
+            &lt;div class=&quot;muted&quot;&gt;Seats: &lt;strong&gt;${r.seats}&lt;/strong&gt; &amp;bull; Total: LKR ${r.totalAmount}&lt;/div&gt;
+          &lt;/div&gt;
+          ${canModify ? `
+            &lt;div class=&quot;row-end&quot;&gt;
+              &lt;form class=&quot;update-res-form row-end&quot; data-id=&quot;${r.id}&quot;&gt;
+                &lt;input type=&quot;number&quot; name=&quot;seats&quot; min=&quot;1&quot; max=&quot;10&quot; value=&quot;${r.seats}&quot; style=&quot;width:68px&quot; required /&gt;
+                &lt;button class=&quot;btn btn-secondary btn-sm&quot; type=&quot;submit&quot;&gt;Update Seats&lt;/button&gt;
+              &lt;/form&gt;
+              &lt;button class=&quot;btn btn-danger btn-sm cancel-res-btn&quot; data-id=&quot;${r.id}&quot; type=&quot;button&quot;&gt;Cancel&lt;/button&gt;
+            &lt;/div&gt;` : &#x27;&#x27;}
+        &lt;/div&gt;
+      `;
+    }).join(&#x27;&#x27;);
+  } catch (e) {
+    showAlert(e.message, true);
+  }
+}
+
+/* ---------- Admin ---------- */
+async function loadAdmin() {
+  try {
+    const [stats, users] = await Promise.all([api(&#x27;/api/admin/stats&#x27;), api(&#x27;/api/admin/users&#x27;)]);
+    $(&#x27;statsGrid&#x27;).innerHTML = `
+      &lt;div class=&quot;stat-card&quot;&gt;&lt;div class=&quot;muted&quot;&gt;Users&lt;/div&gt;&lt;div class=&quot;val&quot;&gt;${stats.totalUsers}&lt;/div&gt;&lt;/div&gt;
+      &lt;div class=&quot;stat-card&quot;&gt;&lt;div class=&quot;muted&quot;&gt;Events&lt;/div&gt;&lt;div class=&quot;val&quot;&gt;${stats.totalEvents}&lt;/div&gt;&lt;/div&gt;
+      &lt;div class=&quot;stat-card&quot;&gt;&lt;div class=&quot;muted&quot;&gt;Confirmed&lt;/div&gt;&lt;div class=&quot;val&quot;&gt;${stats.confirmedReservations}&lt;/div&gt;&lt;/div&gt;
+      &lt;div class=&quot;stat-card&quot;&gt;&lt;div class=&quot;muted&quot;&gt;Tickets Sold&lt;/div&gt;&lt;div class=&quot;val&quot;&gt;${stats.totalTicketsSold}&lt;/div&gt;&lt;/div&gt;
+      &lt;div class=&quot;stat-card&quot;&gt;&lt;div class=&quot;muted&quot;&gt;Revenue (LKR)&lt;/div&gt;&lt;div class=&quot;val&quot;&gt;${stats.totalRevenue}&lt;/div&gt;&lt;/div&gt;
+    `;
+    $(&#x27;usersList&#x27;).innerHTML = `
+      &lt;table&gt;
+        &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Username&lt;/th&gt;&lt;th&gt;Full Name&lt;/th&gt;&lt;th&gt;Role&lt;/th&gt;&lt;th&gt;Actions&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+        &lt;tbody&gt;
+          ${users.map((u) =&gt; `
+            &lt;tr&gt;
+              &lt;td&gt;${escapeHtml(u.username)}&lt;/td&gt;
+              &lt;td&gt;${escapeHtml(u.fullName)}&lt;/td&gt;
+              &lt;td&gt;${u.role}&lt;/td&gt;
+              &lt;td&gt;
+                &lt;button class=&quot;btn btn-secondary btn-sm edit-user-btn&quot; data-user=&#x27;${escapeAttr(JSON.stringify(u))}&#x27; type=&quot;button&quot;&gt;Edit&lt;/button&gt;
+                &lt;button class=&quot;btn btn-danger btn-sm del-user-btn&quot; data-id=&quot;${u.id}&quot; type=&quot;button&quot;&gt;Delete&lt;/button&gt;
+              &lt;/td&gt;
+            &lt;/tr&gt;`).join(&#x27;&#x27;)}
+        &lt;/tbody&gt;
+      &lt;/table&gt;`;
+  } catch (e) {
+    showAlert(e.message, true);
+  }
+}
+
+/* ---------- JWT Inspector ---------- */
+function decodeJwt(token) {
+  const parts = (token || &#x27;&#x27;).split(&#x27;.&#x27;);
+  if (parts.length !== 3) return { header: &#x27;Invalid JWT format&#x27;, payload: &#x27;&#x27; };
+  const dec = (s) =&gt; JSON.stringify(JSON.parse(atob(s.replace(/-/g, &#x27;+&#x27;).replace(/_/g, &#x27;/&#x27;))), null, 2);
+  try {
+    return { header: dec(parts[0]), payload: dec(parts[1]) };
+  } catch {
+    return { header: &#x27;Cannot decode Base64&#x27;, payload: &#x27;&#x27; };
+  }
+}
+
+function renderJwtInspector() {
+  $(&#x27;jwtInput&#x27;).value = state.token;
+  const d = decodeJwt(state.token);
+  $(&#x27;jwtHeader&#x27;).textContent = d.header;
+  $(&#x27;jwtPayload&#x27;).textContent = d.payload;
+}
+
+/* ---------- Helpers ---------- */
+function escapeHtml(s) {
+  return String(s ?? &#x27;&#x27;).replace(/[&amp;&lt;&gt;&quot;&#x27;]/g, (c) =&gt; ({ &#x27;&amp;&#x27;: &#x27;&amp;amp;&#x27;, &#x27;&lt;&#x27;: &#x27;&amp;lt;&#x27;, &#x27;&gt;&#x27;: &#x27;&amp;gt;&#x27;, &#x27;&quot;&#x27;: &#x27;&amp;quot;&#x27;, &quot;&#x27;&quot;: &#x27;&amp;#39;&#x27; }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+/* ---------- Event Listeners ---------- */
+document.addEventListener(&#x27;DOMContentLoaded&#x27;, () =&gt; {
+  // Theme
+  const savedTheme = localStorage.getItem(&#x27;th_theme&#x27;) || &#x27;light&#x27;;
+  document.documentElement.setAttribute(&#x27;data-theme&#x27;, savedTheme);
+  $(&#x27;themeToggle&#x27;).textContent = savedTheme === &#x27;dark&#x27; ? &#x27;Light Mode&#x27; : &#x27;Dark Mode&#x27;;
+  $(&#x27;themeToggle&#x27;).onclick = () =&gt; {
+    const next = document.documentElement.getAttribute(&#x27;data-theme&#x27;) === &#x27;dark&#x27; ? &#x27;light&#x27; : &#x27;dark&#x27;;
+    document.documentElement.setAttribute(&#x27;data-theme&#x27;, next);
+    localStorage.setItem(&#x27;th_theme&#x27;, next);
+    $(&#x27;themeToggle&#x27;).textContent = next === &#x27;dark&#x27; ? &#x27;Light Mode&#x27; : &#x27;Dark Mode&#x27;;
+  };
+
+  // Auth tabs &amp; chips
+  $(&#x27;showLoginTab&#x27;).onclick = () =&gt; {
+    $(&#x27;showLoginTab&#x27;).classList.add(&#x27;active&#x27;);
+    $(&#x27;showRegisterTab&#x27;).classList.remove(&#x27;active&#x27;);
+    $(&#x27;loginForm&#x27;).classList.remove(&#x27;hidden&#x27;);
+    $(&#x27;registerForm&#x27;).classList.add(&#x27;hidden&#x27;);
+  };
+  $(&#x27;showRegisterTab&#x27;).onclick = () =&gt; {
+    $(&#x27;showRegisterTab&#x27;).classList.add(&#x27;active&#x27;);
+    $(&#x27;showLoginTab&#x27;).classList.remove(&#x27;active&#x27;);
+    $(&#x27;registerForm&#x27;).classList.remove(&#x27;hidden&#x27;);
+    $(&#x27;loginForm&#x27;).classList.add(&#x27;hidden&#x27;);
+  };
+  document.querySelectorAll(&#x27;.chip&#x27;).forEach((btn) =&gt; {
+    btn.onclick = () =&gt; {
+      $(&#x27;loginUsername&#x27;).value = btn.dataset.user;
+      $(&#x27;loginPassword&#x27;).value = btn.dataset.pass;
+    };
+  });
+
+  $(&#x27;loginForm&#x27;).onsubmit = async (e) =&gt; {
+    e.preventDefault();
+    try {
+      const auth = await api(&#x27;/api/auth/login&#x27;, {
+        method: &#x27;POST&#x27;,
+        token: &#x27;&#x27;,
+        body: { username: $(&#x27;loginUsername&#x27;).value.trim(), password: $(&#x27;loginPassword&#x27;).value },
+      });
+      setSession(auth);
+      showAlert(`Welcome, ${auth.fullName}!`);
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  $(&#x27;registerForm&#x27;).onsubmit = async (e) =&gt; {
+    e.preventDefault();
+    try {
+      await api(&#x27;/api/auth/register&#x27;, {
+        method: &#x27;POST&#x27;,
+        token: &#x27;&#x27;,
+        body: {
+          username: $(&#x27;regUsername&#x27;).value.trim(),
+          fullName: $(&#x27;regFullName&#x27;).value.trim(),
+          password: $(&#x27;regPassword&#x27;).value,
+          role: &#x27;CUSTOMER&#x27;,
+        },
+      });
+      showAlert(&#x27;Registration successful! Please log in.&#x27;);
+      $(&#x27;loginUsername&#x27;).value = $(&#x27;regUsername&#x27;).value.trim();
+      $(&#x27;showLoginTab&#x27;).click();
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  $(&#x27;logoutBtn&#x27;).onclick = () =&gt; logout();
+
+  // Nav tabs
+  document.querySelectorAll(&#x27;.nav-btn&#x27;).forEach((btn) =&gt; {
+    btn.onclick = () =&gt; {
+      document.querySelectorAll(&#x27;.nav-btn&#x27;).forEach((b) =&gt; b.classList.remove(&#x27;active&#x27;));
+      document.querySelectorAll(&#x27;.view&#x27;).forEach((v) =&gt; v.classList.add(&#x27;hidden&#x27;));
+      btn.classList.add(&#x27;active&#x27;);
+      $(btn.dataset.view).classList.remove(&#x27;hidden&#x27;);
+    };
+  });
+
+  $(&#x27;searchForm&#x27;).onsubmit = (e) =&gt; { e.preventDefault(); loadEvents($(&#x27;searchInput&#x27;).value.trim()); };
+  $(&#x27;refreshReservationsBtn&#x27;).onclick = loadReservations;
+
+  // Event CRUD
+  $(&#x27;newEventBtn&#x27;).onclick = () =&gt; {
+    $(&#x27;eventFormTitle&#x27;).textContent = &#x27;Create Event&#x27;;
+    $(&#x27;eventIdField&#x27;).value = &#x27;&#x27;;
+    $(&#x27;eventForm&#x27;).reset();
+    $(&#x27;eventForm&#x27;).classList.remove(&#x27;hidden&#x27;);
+  };
+  $(&#x27;cancelEventBtn&#x27;).onclick = () =&gt; $(&#x27;eventForm&#x27;).classList.add(&#x27;hidden&#x27;);
+  $(&#x27;eventForm&#x27;).onsubmit = async (e) =&gt; {
+    e.preventDefault();
+    const id = $(&#x27;eventIdField&#x27;).value;
+    const body = {
+      name: $(&#x27;eventName&#x27;).value.trim(),
+      venue: $(&#x27;eventVenue&#x27;).value.trim(),
+      eventDate: $(&#x27;eventDate&#x27;).value,
+      totalSeats: Number($(&#x27;eventSeats&#x27;).value),
+      ticketPrice: Number($(&#x27;eventPrice&#x27;).value),
+      description: $(&#x27;eventDesc&#x27;).value.trim(),
+    };
+    try {
+      await api(id ? `/api/events/${id}` : &#x27;/api/events&#x27;, { method: id ? &#x27;PUT&#x27; : &#x27;POST&#x27;, body });
+      $(&#x27;eventForm&#x27;).classList.add(&#x27;hidden&#x27;);
+      showAlert(id ? &#x27;Event updated.&#x27; : &#x27;Event created.&#x27;);
+      loadEvents();
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  $(&#x27;eventsGrid&#x27;).onclick = async (e) =&gt; {
+    if (e.target.classList.contains(&#x27;edit-event-btn&#x27;)) {
+      const ev = state.events.find((x) =&gt; x.id === e.target.dataset.id);
+      if (!ev) return;
+      $(&#x27;eventFormTitle&#x27;).textContent = &#x27;Edit Event&#x27;;
+      $(&#x27;eventIdField&#x27;).value = ev.id;
+      $(&#x27;eventName&#x27;).value = ev.name;
+      $(&#x27;eventVenue&#x27;).value = ev.venue;
+      $(&#x27;eventDate&#x27;).value = ev.eventDate.slice(0, 16);
+      $(&#x27;eventSeats&#x27;).value = ev.totalSeats;
+      $(&#x27;eventPrice&#x27;).value = ev.ticketPrice;
+      $(&#x27;eventDesc&#x27;).value = ev.description || &#x27;&#x27;;
+      $(&#x27;eventForm&#x27;).classList.remove(&#x27;hidden&#x27;);
+    } else if (e.target.classList.contains(&#x27;del-event-btn&#x27;)) {
+      try {
+        await api(`/api/events/${e.target.dataset.id}`, { method: &#x27;DELETE&#x27; });
+        showAlert(&#x27;Event deleted.&#x27;);
+        loadEvents();
+      } catch (err) {
+        showAlert(err.message, true);
+      }
+    }
+  };
+
+  $(&#x27;eventsGrid&#x27;).onsubmit = async (e) =&gt; {
+    if (!e.target.classList.contains(&#x27;book-form&#x27;)) return;
+    e.preventDefault();
+    const seats = Number(e.target.querySelector(&#x27;input[name=&quot;seats&quot;]&#x27;).value);
+    try {
+      const res = await api(&#x27;/api/reservations&#x27;, { method: &#x27;POST&#x27;, body: { eventId: e.target.dataset.id, seats } });
+      showAlert(`Booked ${res.seats} seat(s)! Code: ${res.reservationCode}`);
+      loadEvents();
+      loadReservations();
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  // Reservations actions
+  $(&#x27;reservationsList&#x27;).onsubmit = async (e) =&gt; {
+    if (!e.target.classList.contains(&#x27;update-res-form&#x27;)) return;
+    e.preventDefault();
+    const seats = Number(e.target.querySelector(&#x27;input[name=&quot;seats&quot;]&#x27;).value);
+    try {
+      await api(`/api/reservations/${e.target.dataset.id}`, { method: &#x27;PUT&#x27;, body: { seats } });
+      showAlert(&#x27;Reservation seats updated.&#x27;);
+      loadEvents();
+      loadReservations();
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  $(&#x27;reservationsList&#x27;).onclick = async (e) =&gt; {
+    if (!e.target.classList.contains(&#x27;cancel-res-btn&#x27;)) return;
+    try {
+      await api(`/api/reservations/${e.target.dataset.id}`, { method: &#x27;DELETE&#x27; });
+      showAlert(&#x27;Reservation cancelled and seats released.&#x27;);
+      loadEvents();
+      loadReservations();
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  // Admin User CRUD
+  $(&#x27;newUserBtn&#x27;).onclick = () =&gt; {
+    $(&#x27;userFormTitle&#x27;).textContent = &#x27;Add User&#x27;;
+    $(&#x27;userIdField&#x27;).value = &#x27;&#x27;;
+    $(&#x27;userUsername&#x27;).disabled = false;
+    $(&#x27;userForm&#x27;).reset();
+    $(&#x27;userForm&#x27;).classList.remove(&#x27;hidden&#x27;);
+  };
+  $(&#x27;cancelUserBtn&#x27;).onclick = () =&gt; $(&#x27;userForm&#x27;).classList.add(&#x27;hidden&#x27;);
+  $(&#x27;userForm&#x27;).onsubmit = async (e) =&gt; {
+    e.preventDefault();
+    const id = $(&#x27;userIdField&#x27;).value;
+    try {
+      if (id) {
+        const body = { fullName: $(&#x27;userFullName&#x27;).value.trim(), role: $(&#x27;userRole&#x27;).value };
+        if ($(&#x27;userPassword&#x27;).value) body.password = $(&#x27;userPassword&#x27;).value;
+        await api(`/api/admin/users/${id}`, { method: &#x27;PUT&#x27;, body });
+        showAlert(&#x27;User updated.&#x27;);
+      } else {
+        await api(&#x27;/api/auth/register&#x27;, {
+          method: &#x27;POST&#x27;,
+          body: {
+            username: $(&#x27;userUsername&#x27;).value.trim(),
+            fullName: $(&#x27;userFullName&#x27;).value.trim(),
+            role: $(&#x27;userRole&#x27;).value,
+            password: $(&#x27;userPassword&#x27;).value,
+          },
+        });
+        showAlert(&#x27;User created.&#x27;);
+      }
+      $(&#x27;userForm&#x27;).classList.add(&#x27;hidden&#x27;);
+      loadAdmin();
+    } catch (err) {
+      showAlert(err.message, true);
+    }
+  };
+
+  $(&#x27;usersList&#x27;).onclick = async (e) =&gt; {
+    if (e.target.classList.contains(&#x27;edit-user-btn&#x27;)) {
+      const u = JSON.parse(e.target.dataset.user);
+      $(&#x27;userFormTitle&#x27;).textContent = `Edit User (${u.username})`;
+      $(&#x27;userIdField&#x27;).value = u.id;
+      $(&#x27;userUsername&#x27;).value = u.username;
+      $(&#x27;userUsername&#x27;).disabled = true;
+      $(&#x27;userFullName&#x27;).value = u.fullName;
+      $(&#x27;userRole&#x27;).value = u.role;
+      $(&#x27;userPassword&#x27;).value = &#x27;&#x27;;
+      $(&#x27;userForm&#x27;).classList.remove(&#x27;hidden&#x27;);
+    } else if (e.target.classList.contains(&#x27;del-user-btn&#x27;)) {
+      try {
+        await api(`/api/admin/users/${e.target.dataset.id}`, { method: &#x27;DELETE&#x27; });
+        showAlert(&#x27;User deleted.&#x27;);
+        loadAdmin();
+      } catch (err) {
+        showAlert(err.message, true);
+      }
+    }
+  };
+
+  // JWT Inspector
+  $(&#x27;jwtInput&#x27;).oninput = () =&gt; {
+    const d = decodeJwt($(&#x27;jwtInput&#x27;).value.trim());
+    $(&#x27;jwtHeader&#x27;).textContent = d.header;
+    $(&#x27;jwtPayload&#x27;).textContent = d.payload;
+  };
+  $(&#x27;resetJwtBtn&#x27;).onclick = renderJwtInspector;
+  $(&#x27;testJwtBtn&#x27;).onclick = async () =&gt; {
+    try {
+      const me = await api(&#x27;/api/auth/me&#x27;, { token: $(&#x27;jwtInput&#x27;).value.trim() });
+      $(&#x27;jwtTestResult&#x27;).textContent = `HTTP 200 OK — Authenticated as ${me.username} (${me.role})`;
+    } catch (err) {
+      $(&#x27;jwtTestResult&#x27;).textContent = `Rejected (HTTP ${err.status}): ${err.message}`;
+    }
+  };
+
+  renderShell();
+});</code></pre></div>
+</body></html>
